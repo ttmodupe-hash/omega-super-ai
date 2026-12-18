@@ -130,6 +130,8 @@ jobs:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     environment: production
+    env:
+      HAS_PROD_SSH_KEY: ${{ secrets.PROD_SERVER_SSH_KEY != '' }}
 
     steps:
       - name: Checkout Repository
@@ -155,7 +157,7 @@ jobs:
       # SECONDARY TARGET: AWS CAPE TOWN (af-south-1) DIRECT NODE DEPLOYMENT
       # ------------------------------------------------------------------------
       - name: Deploy to AWS af-south-1 Direct Node via SSH
-        if: secrets.PROD_SERVER_SSH_KEY != ''
+        if: env.HAS_PROD_SSH_KEY == 'true'
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.PROD_SERVER_IP }}
@@ -181,15 +183,15 @@ jobs:
           echo "Waiting 12 seconds for production container boot..."
           sleep 12
           ENDPOINT="https://luqi-ai-production.up.railway.app/v1/health"
-          RESPONSE=$(curl -s$ENDPOINT || true)
-          echo "Health Response: $RESPONSE"
-          if echo "$RESPONSE" | grep -q '"status":"operational"'; then
-            echo "Service is operational!"
-            exit 0
-          else
-            echo "Health check failed!"
-            exit 1
-          fi
+          set -euo pipefail
+          curl --fail --silent --show-error --connect-timeout 5 --max-time 15 "$ENDPOINT" |
+            python3 -c '
+          import json, sys
+          body = json.load(sys.stdin)
+          if not isinstance(body, dict) or body.get("service") != "omega-luqi-ai" or body.get("status") != "operational":
+              sys.exit("Expected operational Omega health response.")
+          '
+          echo "Omega is operational."
 
       # ------------------------------------------------------------------------
       # NOTIFICATIONS: DISCORD & SLACK WEBHOOKS
