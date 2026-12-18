@@ -22,8 +22,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential \
  && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
-RUN --mount=type=cache,target=/root/.cache/pip \
-    pip wheel --wheel-dir=/wheels -r requirements.txt
+RUN pip wheel --no-cache-dir --wheel-dir=/wheels -r requirements.txt
 
 # If a BUILD step ever genuinely needs a secret (e.g. a private pip index),
 # use a BuildKit secret mount - it exists for that one RUN only and is never

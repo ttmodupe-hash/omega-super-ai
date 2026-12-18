@@ -7,7 +7,7 @@ Provides decorators for endpoint caching and manual cache operations.
 Features:
 - Redis-backed distributed caching
 - In-memory LRU fallback
-- Automatic serialization (JSON + pickle for complex types)
+- JSON-only Redis serialization with an in-memory fallback
 - Cache key generation from function arguments
 - TTL support with per-key expiration
 - Cache invalidation patterns
@@ -30,7 +30,6 @@ import hashlib
 import json
 import logging
 import os
-import pickle
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar, Union
 
@@ -132,16 +131,11 @@ class RedisCache:
             self._redis = None
 
     def _encode(self, value: Any) -> bytes:
-        try:
-            return json.dumps(value, default=str).encode("utf-8")
-        except (TypeError, ValueError):
-            return pickle.dumps(value)
+        return json.dumps(value, default=str).encode("utf-8")
 
     def _decode(self, data: bytes) -> Any:
-        try:
-            return json.loads(data.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
-            return pickle.loads(data)
+        # Non-JSON entries are cache misses. Never deserialize executable formats.
+        return json.loads(data.decode("utf-8"))
 
     def get(self, key: str) -> Tuple[bool, Any]:
         if not self._redis:
@@ -152,8 +146,9 @@ class RedisCache:
             if data is None:
                 self._misses += 1
                 return False, None
+            value = self._decode(data)
             self._hits += 1
-            return True, self._decode(data)
+            return True, value
         except Exception as exc:
             logger.warning("Redis cache get error: %s", exc)
             self._errors += 1
@@ -247,10 +242,10 @@ def get_cache() -> CacheManager:
 def _generate_cache_key(func_name: str, prefix: str = "", *args: Any, **kwargs: Any) -> str:
     key_parts = [prefix or func_name]
     if args:
-        key_parts.append(hashlib.md5(str(args).encode()).hexdigest()[:12])
+        key_parts.append(hashlib.sha256(str(args).encode()).hexdigest())
     if kwargs:
         sorted_kwargs = sorted(kwargs.items())
-        key_parts.append(hashlib.md5(str(sorted_kwargs).encode()).hexdigest()[:12])
+        key_parts.append(hashlib.sha256(str(sorted_kwargs).encode()).hexdigest())
     return ":".join(key_parts)
 
 
