@@ -2288,12 +2288,17 @@ def test_registry_orm_registered():
 def test_railway_deployment_config_present_and_correct():
     import os as _os
     root = _os.path.dirname(_os.path.abspath(__file__))
-    rt = open(_os.path.join(root, "railway.toml")).read()
-    # overrides the lab Dockerfile (sleep infinity) - the critical fix
-    assert 'builder = "NIXPACKS"' in rt
-    assert 'startCommand = "bash start.sh"' in rt
-    assert 'healthcheckPath = "/v1/health"' in rt
-    assert "numReplicas = 1" in rt
+    import tomllib
+    with open(_os.path.join(root, "railway.toml"), "rb") as config:
+        rt = tomllib.load(config)
+    assert rt["build"]["builder"] == "DOCKERFILE"
+    assert rt["build"]["dockerfilePath"] == "Dockerfile"
+    assert rt["deploy"]["startCommand"] == "bash start.sh"
+    assert rt["deploy"]["healthcheckPath"] == "/v1/health"
+    assert rt["deploy"]["numReplicas"] == 1
+    docker = open(_os.path.join(root, "Dockerfile")).read()
+    assert 'CMD ["bash", "start.sh"]' in docker
+    assert 'CMD ["python", "scripts/omega_health.py"]' in docker
     st = open(_os.path.join(root, "start.sh")).read()
     assert "alembic upgrade head" in st
     assert "DATABASE_URL" in st                     # migrations conditional on a real DB

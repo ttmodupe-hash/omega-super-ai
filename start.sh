@@ -13,7 +13,11 @@
 set -u
 if [ -n "${DATABASE_URL:-}" ]; then
   case "${DATABASE_URL}" in
-    postgres*|postgresql*)
+    postgres://?*|postgresql://?*|postgresql+psycopg2://?*)
+      # SQLAlchemy uses the postgresql dialect even for legacy provider URLs.
+      if [[ "$DATABASE_URL" == postgres://* ]]; then
+        export DATABASE_URL="postgresql://${DATABASE_URL#postgres://}"
+      fi
       echo "[start] DATABASE_URL present - applying migrations (alembic upgrade head)"
       if alembic upgrade head; then
         echo "[start] schema at head"
@@ -22,7 +26,7 @@ if [ -n "${DATABASE_URL:-}" ]; then
       fi
       ;;
     *)
-      echo "[start] WARNING: DATABASE_URL is not PostgreSQL (scheme: ${DATABASE_URL%%://*}) - skipping migrations, booting DB-less. The engine requires PostgreSQL: attach a PostgreSQL service, not MySQL."
+      echo "[start] WARNING: Unsupported or malformed database URL - skipping migrations. Check the PostgreSQL configuration."
       ;;
   esac
 else

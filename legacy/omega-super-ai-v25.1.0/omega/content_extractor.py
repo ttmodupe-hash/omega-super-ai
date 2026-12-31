@@ -81,8 +81,8 @@ def _ensure_cache_dir() -> None:
 
 
 def _cache_key(url: str) -> str:
-    """MD5 cache key for a URL."""
-    return hashlib.md5(url.encode("utf-8")).hexdigest()
+    """Generate the local cache filename without storing the URL."""
+    return hashlib.sha256(url.encode("utf-8")).hexdigest()
 
 
 def _read_cache(key: str) -> str | None:
@@ -237,6 +237,10 @@ def extract_key_facts(text: str, max_facts: int = 10) -> list[str]:
     facts: list[str] = []
 
     # Pattern 1: sentences with strong factual indicators
+    # Keep amounts and headcounts complete, including thousands separators.
+    # The shared pattern rejects partial matches on malformed numbers.
+    count = r"(?:\d{1,3}(?:,\d{3})+|\d+)"
+    money = rf"\$\s*{count}(?:\.\d+)?(?!\w|[,.]\d)(?:\s+(?:thousand|million|billion|trillion)\b)?"
     fact_indicators = [
         r"is a\s+(.*?(?:company|organization|institution|platform|framework|system|"
         r"technology|language|model|algorithm|tool|service|product|initiative|program))",
@@ -249,17 +253,13 @@ def extract_key_facts(text: str, max_facts: int = 10) -> list[str]:
         r"reported\s+(.*?\d+(?:\.\d+)?%?)",
         r"has\s+(?:over|more than|approximately|about|around)\s+(.*?\d+)",
         r"(?:generates|produces|creates|makes)\s+(.*?\d+)",
-        r"(?:raised|secured|received|obtained)\s+\$(.*?") 
-        + "d+)",
-        r"(?:valued at|worth|market cap of)\s+\$(.*?") 
-        + "d+)",
+        rf"\b(?:raised|secured|received|obtained)\s+{money}",
+        rf"\b(?:valued at|worth|market cap of)\s+{money}",
         r"(?:headquartered|based)\s+(?:in|at)\s+(.*?)(?:\.|,|;|\s+(?:and|with|it|which|where))",
         r"(?:CEO|CTO|CFO|founder|co-founder|president|director)\s+(?:is|was)\s+(.*?)(?:\.|,|;)",
         r"(?:serves|operates|functions)\s+(?:as|in)\s+(.*?)(?:\.|,|;)",
-        r"(?:employs|has)\s+(.*?") 
-        + "d+)\s+(?:employees|people|staff|workers)",
-        r"(?:revenue|sales|income)\s+(?:of|was|is)\s+\$(.*?") 
-        + "d+)",
+        rf"\b(?:employs|has)\s+(?:(?:over|more than|about|approximately)\s+)?{count}\s+(?:employees|people|staff|workers)\b",
+        rf"\b(?:revenue|sales|income)\s+(?:of|was|is)\s+{money}",
         r"(?:grew|increased|rose|gained)\s+(?:by\s+)?(\d+(?:\.\d+)?%)",
         r"(?:decreased|fell|dropped|declined)\s+(?:by\s+)?(\d+(?:\.\d+)?%)",
         r"partnership\s+(?:with|between)\s+(.*?)(?:\.|,|;)",
@@ -281,7 +281,7 @@ def extract_key_facts(text: str, max_facts: int = 10) -> list[str]:
 
     # Pattern 2: sentences with numbers and statistics
     stat_sentences = re.findall(
-        r"[A-Z][^.]*?\d+[^.]*?(?:million|billion|trillion|percent|%)" r"[^.]*?\.",
+        r"[A-Z][^.]*?\d+[^.]*?(?:(?:million|billion|trillion|percent)\b|%)" r"[^.]*?\.",
         text,
     )
     for sent in stat_sentences[:max_facts]:
