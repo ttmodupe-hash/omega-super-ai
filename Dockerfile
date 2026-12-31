@@ -22,8 +22,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential \
  && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
-RUN --mount=type=cache,target=/root/.cache/pip \
-    pip wheel --wheel-dir=/wheels -r requirements.txt
+RUN pip wheel --no-cache-dir --wheel-dir=/wheels -r requirements.txt
 
 # If a BUILD step ever genuinely needs a secret (e.g. a private pip index),
 # use a BuildKit secret mount - it exists for that one RUN only and is never
@@ -48,11 +47,13 @@ RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements.t
  && rm -rf /wheels
 COPY --chown=luqi:luqi . .
 # Runtime writes (ops journal restore, SQLite WAL fallback) need a writable app dir
-RUN chown luqi:luqi /app
+RUN chown luqi:luqi /app \
+ && bash -n start.sh \
+ && python -m compileall -q core omega/content_extractor.py scripts/omega_health.py
 USER luqi
 EXPOSE 8000
 # Docker-level healthcheck mirrors Railway's healthcheckPath (other container hosts)
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
-  CMD python -c "import os,urllib.request;urllib.request.urlopen('http://127.0.0.1:'+os.environ.get('PORT','8000')+'/v1/health',timeout=4)" || exit 1
+  CMD ["python", "scripts/omega_health.py"]
 # Single boot path (unchanged): Postgres-gated alembic, then uvicorn core.main:app on $PORT
 CMD ["bash", "start.sh"]

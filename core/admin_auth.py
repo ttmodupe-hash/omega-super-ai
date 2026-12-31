@@ -13,7 +13,16 @@ from fastapi.security import APIKeyHeader
 from .security_guards import DEFAULT_ADMIN_SECRET
 
 API_KEY_NAME = "X-Luqi-Admin-Auth"
-api_key_header = APIKeyHeader(name=API_KEY_NAME, auto_error=True)
+
+
+class _AdminKeyHeader(APIKeyHeader):
+    """Preserve the 403 contract for a missing admin header across FastAPI upgrades."""
+
+    def make_not_authenticated_error(self) -> HTTPException:
+        return HTTPException(status_code=403, detail="Not authenticated")
+
+
+api_key_header = _AdminKeyHeader(name=API_KEY_NAME, scheme_name="APIKeyHeader", auto_error=True)
 
 
 async def verify_admin(api_key: str = Security(api_key_header)):

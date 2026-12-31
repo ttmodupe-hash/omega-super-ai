@@ -141,26 +141,33 @@ app.add_middleware(
 )
 
 # ---------- Persistence Layer (lazy) ----------
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql+psycopg2://luqi:luqi@localhost:5432/luqi_ai",
-)
+_LOCAL_DATABASE_URL = "postgresql+psycopg2://luqi:luqi@localhost:5432/luqi_ai"
 
 
 @app.on_event("startup")
 def init_db() -> None:
     """Boot guards first (refuse insecure production), then create tables."""
     enforce_production_guards()
+    production = os.getenv("LUQI_ENV", "development").lower() == "production"
+    # Direct Uvicorn launches bypass start.sh. Validate and open the same URL.
+    database_url = os.getenv("DATABASE_URL", "" if production else _LOCAL_DATABASE_URL)
+    if database_url.startswith("postgres://"):
+        database_url = "postgresql://" + database_url.removeprefix("postgres://")
+    scheme, _, target = database_url.partition("://")
+    if production and (scheme not in {"postgresql", "postgresql+psycopg2"} or not target.strip()):
+        raise RuntimeError("PRODUCTION BOOT REFUSED - PostgreSQL configuration required")
+    database_ready = False
     try:
         from sqlalchemy import create_engine
         from .models import Base
         from . import enterprise_models, companion_models, reflexion_models, i18n_models, site_stats_models, job_models  # noqa: F401 - registers tables on shared Base
 
-        engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+        engine = create_engine(database_url, pool_pre_ping=True)
         from .sqlite_wal import configure_sqlite_engine
         configure_sqlite_engine(engine)
         Base.metadata.create_all(engine)
         app.state.db_engine = engine
+        database_ready = True
         print("[OMEGA-LUQI] Database layer initialised.")
         # Free-provider dispatch front (owning adapters registered once)
         from .api_registry import _register_all_dispatches
@@ -173,8 +180,14 @@ def init_db() -> None:
             from .adaptive_learning import run_proactive_checkin_daemon
             _asyncio.get_event_loop().create_task(run_proactive_checkin_daemon())
             print("[OMEGA-LUQI] Adaptive nudge daemon enabled (LUQI_ADAPTIVE_NUDGES=1).")
-    except Exception as e:
-        print(f"[OMEGA-LUQI] Database layer unavailable ({e}). API routes remain active.")
+    except Exception:
+        if database_ready:
+            # Optional services such as the Docker sandbox are separate from DB readiness.
+            print("[OMEGA-LUQI] Optional startup service unavailable.")
+        elif production:
+            raise RuntimeError("PRODUCTION BOOT REFUSED - database initialization failed") from None
+        else:
+            print("[OMEGA-LUQI] Development database unavailable. API routes remain active.")
     # Ops journal replay is independent of the database: pending approvals must
     # survive restarts even when Postgres is down.
     try:
