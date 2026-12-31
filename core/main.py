@@ -151,6 +151,12 @@ DATABASE_URL = os.getenv(
 def init_db() -> None:
     """Boot guards first (refuse insecure production), then create tables."""
     enforce_production_guards()
+    production = os.getenv("LUQI_ENV", "development").lower() == "production"
+    if production and not os.getenv("DATABASE_URL", "").startswith(
+        ("postgresql://", "postgresql+psycopg2://")
+    ):
+        raise RuntimeError("PRODUCTION BOOT REFUSED - PostgreSQL configuration required")
+    database_ready = False
     try:
         from sqlalchemy import create_engine
         from .models import Base
@@ -161,6 +167,7 @@ def init_db() -> None:
         configure_sqlite_engine(engine)
         Base.metadata.create_all(engine)
         app.state.db_engine = engine
+        database_ready = True
         print("[OMEGA-LUQI] Database layer initialised.")
         # Free-provider dispatch front (owning adapters registered once)
         from .api_registry import _register_all_dispatches
@@ -173,8 +180,14 @@ def init_db() -> None:
             from .adaptive_learning import run_proactive_checkin_daemon
             _asyncio.get_event_loop().create_task(run_proactive_checkin_daemon())
             print("[OMEGA-LUQI] Adaptive nudge daemon enabled (LUQI_ADAPTIVE_NUDGES=1).")
-    except Exception as e:
-        print(f"[OMEGA-LUQI] Database layer unavailable ({e}). API routes remain active.")
+    except Exception:
+        if database_ready:
+            # Optional services such as the Docker sandbox are separate from DB readiness.
+            print("[OMEGA-LUQI] Optional startup service unavailable.")
+        elif production:
+            raise RuntimeError("PRODUCTION BOOT REFUSED - database initialization failed") from None
+        else:
+            print("[OMEGA-LUQI] Development database unavailable. API routes remain active.")
     # Ops journal replay is independent of the database: pending approvals must
     # survive restarts even when Postgres is down.
     try:

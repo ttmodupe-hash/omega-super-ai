@@ -14,9 +14,12 @@
    `STATE_BACKEND=redis` and `REDIS_URL`. Treat local files as EPHEMERAL.
    Verify persistence and restoration before relying on any local journal.
 5. Check the deployment log for the migration result. The wrapper runs
-   `alembic upgrade head` on recognised PostgreSQL URLs. A warning or failed
-   migration can leave the web process running with degraded database access.
-   Check schema and wallet readiness separately before allowing writes.
+   `alembic upgrade head` on supported PostgreSQL URLs. With
+   `LUQI_ENV=production`, missing or unsupported database settings, a failed
+   migration or a database initialization error stop startup. Keep the previous
+   revision available while investigating failures. Development environments
+   can still run with degraded database access. Check schema and wallet
+   readiness separately before allowing writes.
 6. Use **Generate Domain** for a Railway domain or configure a custom domain
    and DNS target. Set `PUBLIC_BASE_URL` to the approved HTTPS origin.
 7. Verify the exact deployment revision in Railway. Check that `/v1/health`

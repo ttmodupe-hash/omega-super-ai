@@ -72,7 +72,8 @@ def test_no_redirects(status):
     ("postgres-not-a-scheme://fixture.invalid/db", False, 0),
     ("postgresql://", False, 0), ("malformed-for-test", False, 0),
 ])
-def test_boot_wrapper(tmp_path, url, migrate, rc):
+@pytest.mark.parametrize("mode", ["development", "production", "Production"])
+def test_boot_wrapper(tmp_path, url, migrate, rc, mode):
     # Only stub processes are in PATH. No provider or real database is used.
     for name, body in {
         "alembic": 'echo "$@" > migrated; exit "$RC"',
@@ -81,17 +82,69 @@ def test_boot_wrapper(tmp_path, url, migrate, rc):
         stub = tmp_path / name
         stub.write_text("#!/bin/bash\n" + body + "\n")
         stub.chmod(0o700)
-    env = {"PATH": str(tmp_path), "PORT": "8123", "RC": str(rc)}
+    env = {"LUQI_ENV": mode, "PATH": str(tmp_path), "PORT": "8123", "RC": str(rc)}
     if url:
         env["DATABASE_URL"] = url
     result = subprocess.run(["/bin/bash", str(ROOT / "start.sh")], env=env, cwd=tmp_path,
-                            capture_output=True, text=True, timeout=5, check=True)
+                            capture_output=True, text=True, timeout=5, check=False)
     assert not url or url not in result.stdout + result.stderr
     assert (tmp_path / "migrated").exists() is migrate
     if migrate:
         assert (tmp_path / "migrated").read_text().strip() == "upgrade head"
-    if rc:
-        assert "DEGRADED" in result.stdout
+    if mode.lower() == "production" and (not migrate or rc):
+        assert result.returncode != 0
+        assert "PRODUCTION BOOT REFUSED" in result.stderr
+        assert not (tmp_path / "invoked").exists()
+        return
+    assert result.returncode == 0
+    if rc or not migrate:
+        assert "DEGRADED" in result.stderr
     if url:
         assert (tmp_path / "child_url").read_text().strip() == url.replace("postgres://", "postgresql://")
     assert (tmp_path / "invoked").read_text().strip() == "core.main:app --host 0.0.0.0 --port 8123 --proxy-headers"
+
+
+@pytest.mark.parametrize("url", [None, "", "mysql://fixture.invalid/db", "postgresql://fixture.invalid/db"])
+def test_production_app_refuses_failed_database_before_serving(monkeypatch, url):
+    from core import main
+
+    monkeypatch.setenv("LUQI_ENV", "production")
+    monkeypatch.setenv("LUQI_ADMIN_SECRET", "synthetic-deployment-test")
+    monkeypatch.setenv("JWT_SECRET_SIGNING_KEY", "synthetic-deployment-test-only-key")
+    monkeypatch.delenv("PAYSTACK_SECRET_KEY", raising=False)
+    if url is None:
+        monkeypatch.delenv("DATABASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setattr(main, "DATABASE_URL", url)
+    with patch("sqlalchemy.create_engine", side_effect=OSError("synthetic DB failure")) as create:
+        with pytest.raises(RuntimeError, match="PRODUCTION BOOT REFUSED"):
+            main.init_db()
+        assert create.call_count == int(bool(url and url.startswith("postgresql://")))
+
+
+def test_session_round_trip_with_updated_jwt(monkeypatch):
+    from uuid import UUID
+
+    from fastapi.security import HTTPAuthorizationCredentials
+    from core import auth
+
+    monkeypatch.setattr(auth, "JWT_SECRET_CLUSTER", "synthetic-only-key-for-an-offline-regression")
+    user = auth.UserSessionProfile(user_id=UUID(int=7), email="fixture@example.invalid",
+                                   country_code="ZAF", tier="tvet")
+    token = auth.LuqiAuthManager.generate_secure_session_token(user)
+    credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
+    assert auth.LuqiAuthManager.verify_session_token(credentials) == user
+
+
+def test_driver_and_http_client_setup_offline():
+    from sqlalchemy import create_engine
+    from requests import Request
+
+    engine = create_engine("mysql+pymysql://fixture.invalid/synthetic")
+    try:
+        assert engine.dialect.driver == "pymysql"
+    finally:
+        engine.dispose()
+    prepared = Request("GET", "https://fixture.invalid", params={"q": "two words"}).prepare()
+    assert prepared.url == "https://fixture.invalid/?q=two+words"

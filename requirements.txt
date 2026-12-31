@@ -12,7 +12,7 @@ httpx==0.27.0
 websockets==12.0          # also bundled by uvicorn[standard], pinned explicitly
 
 # Agent engines & orchestration
-requests==2.31.0
+requests==2.34.2
 pydantic==2.6.4
 
 # ML front-door classifier (hybrid_ai Phase 2; lazy-imported - engine boots
@@ -29,13 +29,13 @@ threadpoolctl==3.6.0    # scikit-learn runtime dep, pinned for reproducibility
 SQLAlchemy==2.0.28
 psycopg2-binary==2.9.9
 alembic==1.13.1
-PyMySQL==1.1.0            # only required when DATABASE_URL uses mysql+pymysql
+PyMySQL==1.2.4            # only required when DATABASE_URL uses mysql+pymysql
 
 # Payments
 stripe==15.6.1           # Stripe provider (lazy-imported; engine boots without it)
 
 # Auth & session revocation (PyJWT is imported lazily - engine boots without it)
-PyJWT==2.8.0
+PyJWT==2.15.1
 cryptography==50.0.1      # AES-256-GCM backup pipeline (core/db_backup.py, lazy-imported); wrongly removed as 'unused' - CI test_backup_cipher_roundtrip needs it
 redis==5.0.3              # only required when STATE_BACKEND=redis
 
