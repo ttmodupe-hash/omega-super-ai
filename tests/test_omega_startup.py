@@ -104,8 +104,15 @@ def test_boot_wrapper(tmp_path, url, migrate, rc, mode):
     assert (tmp_path / "invoked").read_text().strip() == "core.main:app --host 0.0.0.0 --port 8123 --proxy-headers"
 
 
-@pytest.mark.parametrize("url", [None, "", "mysql://fixture.invalid/db", "postgresql://fixture.invalid/db"])
-def test_production_app_refuses_failed_database_before_serving(monkeypatch, url):
+@pytest.mark.parametrize("url,expected", [
+    (None, None), ("", None), ("mysql://fixture.invalid/db", None),
+    ("postgres://", None), ("postgresql://", None), ("postgresql+psycopg2:// ", None),
+    ("postgresql://fixture.invalid/db", "postgresql://fixture.invalid/db"),
+    ("postgresql+psycopg2://fixture.invalid/db", "postgresql+psycopg2://fixture.invalid/db"),
+    ("postgres://user:p%40ss@fixture.invalid/db?sslmode=require&application_name=postgres://",
+     "postgresql://user:p%40ss@fixture.invalid/db?sslmode=require&application_name=postgres://"),
+])
+def test_production_app_refuses_failed_database_before_serving(monkeypatch, url, expected):
     from core import main
 
     monkeypatch.setenv("LUQI_ENV", "production")
@@ -116,11 +123,13 @@ def test_production_app_refuses_failed_database_before_serving(monkeypatch, url)
         monkeypatch.delenv("DATABASE_URL", raising=False)
     else:
         monkeypatch.setenv("DATABASE_URL", url)
-    monkeypatch.setattr(main, "DATABASE_URL", url)
     with patch("sqlalchemy.create_engine", side_effect=OSError("synthetic DB failure")) as create:
         with pytest.raises(RuntimeError, match="PRODUCTION BOOT REFUSED"):
             main.init_db()
-        assert create.call_count == int(bool(url and url.startswith("postgresql://")))
+        if expected is None:
+            create.assert_not_called()
+        else:
+            create.assert_called_once_with(expected, pool_pre_ping=True)
 
 
 def test_session_round_trip_with_updated_jwt(monkeypatch):
@@ -148,3 +157,24 @@ def test_driver_and_http_client_setup_offline():
         engine.dispose()
     prepared = Request("GET", "https://fixture.invalid", params={"q": "two words"}).prepare()
     assert prepared.url == "https://fixture.invalid/?q=two+words"
+
+
+def test_admin_header_still_required_and_documented(monkeypatch):
+    from fastapi import Depends, FastAPI
+    from fastapi.testclient import TestClient
+    from core.admin_auth import API_KEY_NAME, verify_admin
+
+    monkeypatch.setenv("LUQI_ADMIN_SECRET", "synthetic-admin-fixture")
+    app = FastAPI()
+
+    @app.get("/private", dependencies=[Depends(verify_admin)])
+    def private():
+        return {"ok": True}
+
+    with TestClient(app) as client:
+        for headers in ({}, {API_KEY_NAME: ""}, {API_KEY_NAME: "wrong"}):
+            assert client.get("/private", headers=headers).status_code == 403
+        assert client.get("/private", headers={API_KEY_NAME: "synthetic-admin-fixture"}).status_code == 200
+    schema = app.openapi()
+    assert schema["paths"]["/private"]["get"]["security"] == [{"APIKeyHeader": []}]
+    assert schema["components"]["securitySchemes"]["APIKeyHeader"]["name"] == API_KEY_NAME
